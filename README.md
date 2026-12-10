@@ -41,18 +41,33 @@ Each stage builds and runs on its own, so a large codebase can stop after stage 
 | `assisted-factory` | `@Inject class P(@Assisted nav: Navigator)` requested as `(Navigator) -> P` | `@AssistedInject` plus a nested `@AssistedFactory fun interface Factory { operator fun invoke(nav: Navigator): P }`; the function type becomes `P.Factory` | Metro treats a class as assisted only with `@AssistedInject`, and doesn't read function types as factories. Without this, Metro 1.6.1 crashes with an internal compiler error. `invoke` keeps call sites unchanged. |
 | `component-factory` | `@Component abstract class C(@get:Provides val app: App, @Component val parent: P)` and the KSP-generated `C.create(...)` | Roots get a `@DependencyGraph.Factory`; children become a `@GraphExtension` with a factory exposed on the parent; `create(...)` call sites are kept | Metro graphs can't have constructors. Metro makes a root's companion implement its factory, so `C.create(...)` keeps working, including from Swift. |
 | `abstract-provides` | Body-less `@get:Provides val activity: Activity` in a component interface | Plain accessor | Metro requires `@Provides` declarations to have bodies; the value now arrives as a factory parameter. |
-| `inject-function` | `typealias F = () -> R` plus `@Inject fun F(deps): R` | `@Inject class F(deps) { operator fun invoke(): R }` | Metro reads `() -> R` as "provider of R". Left alone, this can compile into a provider cycle that only fails at runtime. |
+| `inject-function` | `typealias F = () -> R` plus `@Inject fun F(deps): R`, including assisted composables: `typealias F = @Composable (nav: Navigator) -> Unit` plus `@Inject @Composable fun F(@Assisted nav: Navigator, dep: Dep)` | `@Inject class F(dep) { operator fun invoke(nav): R }`, keeping annotations and defaults | Metro reads `() -> R` as "provider of R". Left alone, this can compile into a provider cycle that only fails at runtime. kotlin-inject 0.6 and earlier didn't need `@Assisted` here (trailing parameters matching the alias were assisted); that form is handled too. |
 | `typealias-qualifier` | `typealias TmdbShowDataSource = ShowDataSource` used as a binding key | `@Qualifier annotation class TmdbShowDataSource` with the same name, and `@TmdbShowDataSource ShowDataSource` where it's injected or provided | Metro expands typealiases, so distinct aliases of one type become duplicate bindings. |
 | `metro-native` | `me.tatarka.inject.annotations.*` | `dev.zacsweers.metro.*`; `@Component` becomes `@DependencyGraph` | Lets the kotlin-inject runtime and the interop setting go. |
 
 ## Not handled (the run stops and names the file)
 
 - `@IntoMap`: kotlin-inject returns a `Pair`, Metro uses map keys.
-- Assisted function injection: a typealias with parameters plus `@Inject fun`.
+- Function injection whose alias has a receiver type, or whose parameter types don't match the assisted parameters.
 - Generic assisted classes, components with several parent components, and two assisted classes or aliases that
   share a simple name.
 - Wildcard or aliased kotlin-inject imports in the `metro-native` step.
 - kotlin-inject-anvil is untested. Metro's `includeAnvilForKotlinInject()` interop covers its annotations.
+
+## Verified on
+
+- **Tivi, latest (kotlin-inject 0.7.2).** Sources rewritten by the codemod plus Spotless only. Desktop, Android
+  (qa debug, standard release) and iOS klibs compile; `jvmTest` passes; the Android app launches and its screens render
+  on an emulator. That holds both at the interop stage and after `metro-native`. A clean rerun from the toolchain
+  commit reproduces every committed source file byte for byte.
+- **Tivi history.** `corpus.sh` runs every rule over seven snapshots spanning kotlin-inject 0.6.1 (February 2023) to
+  0.7.2 (November 2024). Each converts with no unsupported pattern, no kotlin-inject import left, and no change on a
+  second run. These snapshots are rewritten only, not compiled: they need their own historical toolchains.
+
+```sh
+tools/metro-codemod/corpus.sh            # default snapshot list
+tools/metro-codemod/corpus.sh v0.9.0     # or specific refs
+```
 
 ## Limits of the approach
 

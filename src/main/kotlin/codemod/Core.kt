@@ -1,7 +1,10 @@
 package codemod
 
+import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 import kotlin.io.path.extension
 import kotlin.io.path.invariantSeparatorsPathString
 import kotlin.io.path.name
@@ -70,13 +73,22 @@ class CodemodException(message: String) : RuntimeException(message)
 object Sources {
   private val skippedDirs = setOf("build", ".git", ".gradle", ".idea", "node_modules", "tools")
 
-  fun load(root: Path): List<SourceFile> = Files.walk(root).use { stream ->
-    stream
-      .filter { Files.isRegularFile(it) && it.extension == "kt" }
-      .filter { p -> root.relativize(p).none { it.name in skippedDirs } }
-      .sorted(compareBy { it.invariantSeparatorsPathString })
-      .map { SourceFile(it, it.readText()) }
-      .toList()
+  /** Kotlin sources under [root], skipping build output and VCS/tooling directories without entering them. */
+  fun load(root: Path): List<SourceFile> {
+    val found = mutableListOf<Path>()
+    Files.walkFileTree(
+      root,
+      object : SimpleFileVisitor<Path>() {
+        override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult =
+          if (dir != root && dir.name in skippedDirs) FileVisitResult.SKIP_SUBTREE else FileVisitResult.CONTINUE
+
+        override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+          if (attrs.isRegularFile && file.extension == "kt") found.add(file)
+          return FileVisitResult.CONTINUE
+        }
+      },
+    )
+    return found.sortedBy { it.invariantSeparatorsPathString }.map { SourceFile(it, it.readText()) }
   }
 }
 
