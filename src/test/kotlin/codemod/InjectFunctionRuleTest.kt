@@ -108,6 +108,9 @@ class InjectFunctionRuleTest {
           "ui/X.kt" to """
             package app.ui
 
+            import me.tatarka.inject.annotations.Assisted
+            import me.tatarka.inject.annotations.Inject
+
             typealias X = (Int) -> Unit
 
             @Inject
@@ -126,6 +129,8 @@ class InjectFunctionRuleTest {
         "ui/Discover.kt" to """
           package app.ui
 
+          import me.tatarka.inject.annotations.Inject
+
           typealias Discover = @Composable (
             openShow: (id: Long) -> Unit,
           ) -> Unit
@@ -143,6 +148,8 @@ class InjectFunctionRuleTest {
       expected = mapOf(
         "ui/Discover.kt" to """
           package app.ui
+
+          import me.tatarka.inject.annotations.Inject
 
           @Inject
           class Discover(

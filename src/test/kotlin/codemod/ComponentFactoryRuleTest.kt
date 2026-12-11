@@ -86,11 +86,11 @@ class ComponentFactoryRuleTest {
 
             abstract val application: Application
 
-            protected abstract val loginAction: (Info) -> Login
+            @dev.zacsweers.metro.Named("AppComponent.loginAction") protected abstract val loginAction: (Info) -> Login
 
             @DependencyGraph.Factory
             fun interface Factory {
-              fun create(@dev.zacsweers.metro.Provides application: Application, @dev.zacsweers.metro.Provides analytics: Analytics, @dev.zacsweers.metro.Provides loginAction: (Info) -> Login): AppComponent
+              fun create(@dev.zacsweers.metro.Provides application: Application, @dev.zacsweers.metro.Provides analytics: Analytics, @dev.zacsweers.metro.Provides @dev.zacsweers.metro.Named("AppComponent.loginAction") loginAction: (Info) -> Login): AppComponent
             }
 
             @Provides
@@ -124,6 +124,8 @@ class ComponentFactoryRuleTest {
           @ActivityScope
           @GraphExtension
           abstract class ActivityComponent : SharedActivity {
+            abstract val applicationComponent: AppComponent
+
             @GraphExtension.Factory
             fun interface Factory {
               fun create(@dev.zacsweers.metro.Provides activity: Activity): ActivityComponent

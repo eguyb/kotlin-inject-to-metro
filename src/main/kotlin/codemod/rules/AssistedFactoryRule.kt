@@ -75,7 +75,7 @@ class AssistedFactoryRule : Rule {
       throw CodemodException("$id: ${a.name} already declares a member named Factory")
     }
     val change = changes.on(a.source.path)
-    val inject = klass.annotationEntries.single { it.shortName?.asString() == "Inject" }
+    val inject = klass.annotationEntries.single { it.isDi("Inject") }
     change.edits += Edit(inject.textRange.startOffset, inject.textRange.endOffset, "@AssistedInject")
 
     val text = a.source.text
@@ -114,4 +114,21 @@ class AssistedFactoryRule : Rule {
 internal fun norm(type: String) = type.replace(Regex("\\s+"), "")
 
 internal fun org.jetbrains.kotlin.psi.KtAnnotated.hasAnnotation(shortName: String) =
-  annotationEntries.any { it.shortName?.asString() == shortName }
+  annotationEntries.any { it.isDi(shortName) }
+
+private val diPackages = setOf("me.tatarka.inject.annotations", "dev.zacsweers.metro")
+
+/**
+ * Whether this annotation is kotlin-inject's or Metro's [shortName]: written fully qualified, or
+ * imported from one of those packages. Matching the short name alone would also catch Dagger's
+ * `@Inject`, `@Provides`, `@Component` and `@Assisted` in a codebase that mixes frameworks.
+ */
+internal fun org.jetbrains.kotlin.psi.KtAnnotationEntry.isDi(shortName: String): Boolean {
+  val written = typeReference?.text?.replace(Regex("\\s+"), "") ?: return false
+  if (diPackages.any { written == "$it.$shortName" }) return true
+  if (written != shortName) return false
+  return containingKtFile.importDirectives.any { d ->
+    val fq = d.importedFqName?.asString() ?: return@any false
+    if (d.isAllUnder) fq in diPackages else d.aliasName == null && diPackages.any { fq == "$it.$shortName" }
+  }
+}

@@ -84,7 +84,7 @@ class InjectFunctionRule : Rule {
       ?: fn.funKeyword!!.textRange.startOffset
     val indent = indentOf(text, head)
     val annotations = fn.annotationEntries
-    val inject = annotations.single { it.shortName?.asString() == "Inject" }
+    val inject = annotations.single { it.isDi("Inject") }
     val moved = annotations.filter { it !== inject }.map { it.text }
     // Visibility describes the declaration, so it moves to the class; anything else (suspend,
     // inline, ...) describes the call and stays on invoke().
@@ -94,7 +94,7 @@ class InjectFunctionRule : Rule {
     val classModifiers = keywords.filter { it in visibilities }
     val invokeModifiers = keywords.filter { it !in visibilities }
     fun KtParameter.otherAnnotations() =
-      annotationEntries.filterNot { it.shortName?.asString() == "Assisted" }.joinToString("") { "${it.text} " }
+      annotationEntries.filterNot { it.isDi("Assisted") }.joinToString("") { "${it.text} " }
     fun KtParameter.default() = defaultValue?.let { " = ${it.text}" } ?: ""
     val aliasSize = ((functionAliasType(fn) ?: return).parameters.size)
     val assistedSet = assistedParams(fn, aliasSize).toSet()

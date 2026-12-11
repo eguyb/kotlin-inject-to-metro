@@ -5,7 +5,10 @@ import codemod.rules.AssistedFactoryRule
 import codemod.rules.ComponentFactoryRule
 import codemod.rules.InjectFunctionRule
 import codemod.rules.MetroNativeRule
+import codemod.rules.ProvidesReturnTypeRule
 import codemod.rules.TypealiasQualifierRule
+import codemod.rules.UniqueProvidesNamesRule
+import codemod.rules.UnsupportedPatternsRule
 import java.nio.file.Path
 import kotlin.io.path.absolute
 import kotlin.io.path.name
@@ -14,6 +17,9 @@ import kotlin.system.exitProcess
 
 /** Rules in the order they run. Later rules see the output of earlier ones. */
 val allRules: List<Rule> = listOf(
+  UnsupportedPatternsRule(),
+  ProvidesReturnTypeRule(),
+  UniqueProvidesNamesRule(),
   AssistedFactoryRule(),
   ComponentFactoryRule(),
   AbstractProvidesRule(),

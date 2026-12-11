@@ -16,7 +16,8 @@ import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
  *   the same meaning: Inject, Provides, IntoSet, Qualifier, Scope, Assisted, AssistedFactory.
  * - `@Component` -> `@DependencyGraph` (kotlin-inject's component is Metro's graph).
  * - `@dev.zacsweers.metro.Provides`, written fully qualified by `component-factory` to avoid the
- *   kotlin-inject clash, is shortened to `@Provides`.
+ *   kotlin-inject clash, is shortened to `@Provides`. `@dev.zacsweers.metro.Named` likewise, unless
+ *   the file has another `Named` of its own.
  *
  * Stops on `@IntoMap` (kotlin-inject returns a Pair; Metro uses map keys) and on wildcard imports.
  */
@@ -31,7 +32,7 @@ class MetroNativeRule : Rule {
     for (src in sources) {
       val imports = src.ktFile.importDirectives
       val kiImports = imports.filter { it.importedFqName?.parent()?.asString() == kiPackage || it.importPath?.pathStr == "$kiPackage.*" }
-      if (kiImports.isEmpty() && "@dev.zacsweers.metro.Provides" !in src.text) continue
+      if (kiImports.isEmpty() && "@dev.zacsweers.metro." !in src.text) continue
       val change = changes.on(src.path)
       val existing = imports.mapNotNull { it.importedFqName?.asString() }.toSet()
       for (directive in kiImports) {
@@ -50,6 +51,8 @@ class MetroNativeRule : Rule {
         if (replacement !in existing) change.addImports += replacement
       }
       val importsComponent = kiImports.any { it.importedFqName?.shortName()?.asString() == "Component" }
+      val otherNamed = imports.any { it.importedFqName?.shortName()?.asString() == "Named" && it.importedFqName?.asString() != "dev.zacsweers.metro.Named" } ||
+        src.ktFile.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtClassOrObject>().any { it.name == "Named" }
       for (entry in src.ktFile.collectDescendantsOfType<KtAnnotationEntry>()) {
         val text = entry.typeReference?.text ?: continue
         when {
@@ -57,6 +60,10 @@ class MetroNativeRule : Rule {
           text == "dev.zacsweers.metro.Provides" -> {
             change.edits += replaceName(entry, "Provides")
             if ("dev.zacsweers.metro.Provides" !in existing) change.addImports += "dev.zacsweers.metro.Provides"
+          }
+          text == "dev.zacsweers.metro.Named" && !otherNamed -> {
+            change.edits += replaceName(entry, "Named")
+            if ("dev.zacsweers.metro.Named" !in existing) change.addImports += "dev.zacsweers.metro.Named"
           }
         }
       }
