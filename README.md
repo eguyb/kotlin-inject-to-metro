@@ -57,9 +57,10 @@ Each stage builds and runs on its own, so a large codebase can stop after stage 
 ## Verified on
 
 - **Tivi, latest (kotlin-inject 0.7.2).** Sources rewritten by the codemod plus Spotless only. Desktop, Android
-  (qa debug, standard release) and iOS klibs compile; `jvmTest` passes; the Android app launches and its screens render
-  on an emulator. That holds both at the interop stage and after `metro-native`. A clean rerun from the toolchain
-  commit reproduces every committed source file byte for byte.
+  (qa debug, standard release) and iOS compile; `jvmTest` passes; the Android app launches and its screens render
+  on an emulator. That holds both at the interop stage and after `metro-native`. After `metro-native`, the iOS app
+  also launches on a simulator and shows Discover, with its graphs created from Swift. A clean rerun from the
+  toolchain commit reproduces every committed source file byte for byte.
 - **Tivi history.** `corpus.sh` runs every rule over seven snapshots spanning kotlin-inject 0.6.1 (February 2023) to
   0.7.2 (November 2024). Each converts with no unsupported pattern, no kotlin-inject import left, and no change on a
   second run. These snapshots are rewritten only, not compiled: they need their own historical toolchains.
