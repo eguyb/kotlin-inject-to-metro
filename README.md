@@ -1,4 +1,4 @@
-# metro-codemod
+# kotlin-inject-to-metro
 
 Rewrites a kotlin-inject codebase so it builds with [Metro](https://github.com/ZacSweers/metro).
 
@@ -12,12 +12,12 @@ compiler's PSI parser, and stops with an error rather than guessing when a case 
 Needs JDK 21.
 
 ```sh
-git clone https://github.com/eguyb/metro-codemod.git
-cd metro-codemod
+git clone https://github.com/eguyb/kotlin-inject-to-metro.git
+cd kotlin-inject-to-metro
 ./gradlew installDist
 ```
 
-The tool is then at `build/install/metro-codemod/bin/metro-codemod`.
+The `metro-codemod` command is then at `build/install/metro-codemod/bin/metro-codemod`.
 
 ## Run
 
