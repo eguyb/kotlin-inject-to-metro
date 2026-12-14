@@ -7,15 +7,26 @@ compiles unchanged. It maps annotations only. The rules below cover the kotlin-i
 can't express, plus an optional last step to Metro's own annotations. Each rule is syntax-only, uses the Kotlin
 compiler's PSI parser, and stops with an error rather than guessing when a case is ambiguous.
 
-## Run
+## Install
 
-From the repository root, on a clean git tree:
+Needs JDK 21.
 
 ```sh
-./gradlew -p tools/metro-codemod run --args="../.. --rules unsupported-patterns,provides-return-type,unique-provides-names,assisted-factory,component-factory,abstract-provides,inject-function,typealias-qualifier"
-git diff
+git clone https://github.com/eguyb/metro-codemod.git
+cd metro-codemod
+./gradlew installDist
 ```
 
+The tool is then at `build/install/metro-codemod/bin/metro-codemod`.
+
+## Run
+
+```sh
+metro-codemod <source-root> [--rules id,id] [--dry-run] [--list]
+```
+
+- `<source-root>` is the repository to rewrite. Every `.kt` file under it is read, except in directories named
+  `build`, `.git`, `.gradle`, `.idea` or `node_modules`.
 - `--list` prints the rules.
 - `--dry-run` reports the files each rule would change without writing.
 - Without `--rules`, every rule runs, including `metro-native`.
@@ -23,18 +34,44 @@ git diff
 Rules run in the order listed by `--list`. Running a rule twice changes nothing the second time. The two check rules
 run first and stop before anything is written, listing every occurrence at once.
 
-Needs JDK 21 (Metro's Gradle plugin also needs it).
+## Migrating a codebase
 
-## Stages
+Each stage builds and runs on its own, so a large codebase can stop after stage 2. Do each stage on a branch from a
+clean tree, so `git diff` shows exactly what changed.
 
-1. **Toolchain.** Kotlin 2.3.20 or newer (this repo: 2.5.0) and the versions it pulls in. Done by hand.
-2. **Interop.** Apply the Metro Gradle plugin with `interop { includeKotlinInject() }`, remove the kotlin-inject KSP
-   processor, then run every rule except `metro-native`. kotlin-inject's annotations and runtime stay.
-   If the code has `suspend` `@Provides`, also set `metro.enableSuspendProviders=true`.
-3. **Native, optional.** Run `metro-native`, then remove the kotlin-inject runtime dependency and
-   `includeKotlinInject()`.
+1. **Toolchain.** Move to Kotlin 2.3.20 or newer and the versions it pulls in (KSP, Compose, AGP). Build, test and
+   commit with DI unchanged.
 
-Each stage builds and runs on its own, so a large codebase can stop after stage 2.
+2. **Interop.**
+   - Apply Metro's Gradle plugin (`dev.zacsweers.metro`) wherever the kotlin-inject KSP processor was applied, with
+     the kotlin-inject interop on:
+
+     ```kotlin
+     metro {
+       interop { includeKotlinInject() }
+     }
+     ```
+
+     On Gradle 8, a convention plugin in `build-logic` can't read the Metro plugin's Kotlin 2.2 metadata. Configure it
+     there with `extensions.getByName("metro").withGroovyBuilder { "interop" { "includeKotlinInject"() } }`.
+   - Remove the kotlin-inject KSP processor (and kotlin-inject-anvil's, if used). Keep the kotlin-inject runtime.
+   - If the code has `suspend` `@Provides`, add `metro.enableSuspendProviders=true` to `gradle.properties`.
+   - Run every rule except `metro-native`:
+
+     ```sh
+     metro-codemod /path/to/repo --rules unsupported-patterns,provides-return-type,unique-provides-names,assisted-factory,component-factory,abstract-provides,inject-function,typealias-qualifier
+     ```
+
+     If it stops, it lists every declaration it can't convert (see "Not handled" below). Change those, then rerun.
+   - Run the project's formatter, build every target, run the tests and the app. Metro validates the whole graph at
+     compile time, so most mistakes show up as build errors that name the binding.
+   - Review the diff, including "Behaviour that changes" below, then commit.
+
+3. **Native, optional.** Run `metro-codemod /path/to/repo --rules metro-native`, then remove the kotlin-inject runtime
+   dependency and `includeKotlinInject()`. Build, test and commit.
+
+To find unsupported patterns before starting, run the codemod over a few past commits of the repository with
+`corpus.sh` (below). It rewrites copies and leaves the repository alone.
 
 ## Rules
 
@@ -91,7 +128,9 @@ These compile and then behave differently; no syntax rule can find them reliably
 
 ## Verified on
 
-- **Tivi, latest (kotlin-inject 0.7.2).** Sources rewritten by the codemod plus Spotless only. Desktop, Android
+- **[Tivi](https://github.com/chrisbanes/tivi), latest (kotlin-inject 0.7.2).** The migrated app is on the
+  [`metro` branch of eguyb/tivi](https://github.com/eguyb/tivi/tree/metro), with a commit for each stage. Sources
+  are rewritten by the codemod plus Spotless only. Desktop, Android
   (qa debug, standard release) and iOS compile; `jvmTest` passes; the Android app launches and its screens render
   on an emulator. That holds both at the interop stage and after `metro-native`. After `metro-native`, the iOS app
   also launches on a simulator and shows Discover, with its graphs created from Swift. A clean rerun from the
@@ -112,9 +151,8 @@ These compile and then behave differently; no syntax rule can find them reliably
   - 1 compiles and behaves differently: dependency cycles (see "Behaviour that changes").
 
 ```sh
-tools/metro-codemod/corpus.sh                       # Tivi history, default snapshot list
-tools/metro-codemod/corpus.sh v0.9.0                # or specific refs
-tools/metro-codemod/kotlin-inject-suite/run.sh      # kotlin-inject's integration tests
+./corpus.sh <git repo> <ref> [ref ...]      # rewrite copies of past commits; checks clean exit and idempotence
+kotlin-inject-suite/run.sh [TestName ...]   # kotlin-inject's integration tests
 ```
 
 ## Limits of the approach

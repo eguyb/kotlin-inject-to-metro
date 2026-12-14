@@ -3,7 +3,7 @@
 # (kotlin-inject interop) and runs their tests. Each test file is one case: its test, the source file
 # it covers, and the shared models.
 #
-# Usage (from the repo root): tools/metro-codemod/kotlin-inject-suite/run.sh [TestName ...]
+# Usage: kotlin-inject-suite/run.sh [TestName ...]
 #   KI_DIR=<kotlin-inject checkout>  use a local checkout instead of cloning v0.9.0
 #
 # Prints one line per case:
@@ -14,14 +14,14 @@
 set -uo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
-repo="$(git -C "$here" rev-parse --show-toplevel)"
+root="$(cd "$here/.." && pwd)"
 out="$(mktemp -d)"
 if [ -z "${KI_DIR:-}" ]; then
   KI_DIR="$out/kotlin-inject"
   git clone -q --depth 1 --branch v0.9.0 https://github.com/evant/kotlin-inject.git "$KI_DIR"
 fi
-(cd "$repo" && ./gradlew -q -p tools/metro-codemod installDist)
-bin="$repo/tools/metro-codemod/build/install/metro-codemod/bin/metro-codemod"
+(cd "$root" && ./gradlew -q installDist)
+bin="$root/build/install/metro-codemod/bin/metro-codemod"
 rules="unsupported-patterns,provides-return-type,unique-provides-names,assisted-factory,component-factory,abstract-provides,inject-function,typealias-qualifier"
 
 ki="$KI_DIR/integration-tests"
@@ -51,7 +51,7 @@ for t in "${tests[@]}"; do
     continue
   fi
   rm -rf "$here/build/test-results"
-  (cd "$repo" && ./gradlew -q --console=plain -p "$here" test -Pcase="$dir" > "$out/logs/$t.gradle.log" 2>&1)
+  (cd "$root" && ./gradlew -q --console=plain -p "$here" test -Pcase="$dir" > "$out/logs/$t.gradle.log" 2>&1)
   status=$?
   cp -R "$here/build/test-results/test" "$out/logs/$t.results" 2>/dev/null
   if [ $status -eq 0 ]; then

@@ -1,22 +1,26 @@
 #!/usr/bin/env bash
-# Runs every rule over historical snapshots of this repository and checks, for each one:
+# Runs every rule over snapshots (commits or tags) of a git repository and checks, for each one:
 #   - the codemod exits cleanly (no unsupported pattern),
 #   - no kotlin-inject import is left,
 #   - a second run changes nothing.
 # Sources are only rewritten, not compiled: old snapshots need their own toolchains.
 #
-# Usage (from the repo root): tools/metro-codemod/corpus.sh [ref ...]
+# Usage: corpus.sh <git repo> <ref> [ref ...]
+# Example, the kotlin-inject era of Tivi, 0.6.1 (Feb 2023) through 0.7.2 (Nov 2024):
+#   corpus.sh ~/src/tivi 3b86d9682 v0.9.0 v0.9.7 v1.0.0-rc01 v1.0.0-rc03 v1.0.0 a0c62c2c7
 set -euo pipefail
 
-repo="$(git rev-parse --show-toplevel)"
-refs=("$@")
-if [ ${#refs[@]} -eq 0 ]; then
-  # kotlin-inject era of Tivi: 0.6.1 (Feb 2023) through 0.7.2 (Nov 2024).
-  refs=(3b86d9682 v0.9.0 v0.9.7 v1.0.0-rc01 v1.0.0-rc03 v1.0.0 a0c62c2c7)
+if [ $# -lt 2 ]; then
+  echo "Usage: $0 <git repo> <ref> [ref ...]" >&2
+  exit 2
 fi
+repo="$1"
+shift
+refs=("$@")
 
-(cd "$repo" && ./gradlew -q -p tools/metro-codemod installDist)
-bin="$repo/tools/metro-codemod/build/install/metro-codemod/bin/metro-codemod"
+root="$(cd "$(dirname "$0")" && pwd)"
+(cd "$root" && ./gradlew -q installDist)
+bin="$root/build/install/metro-codemod/bin/metro-codemod"
 
 work="$(mktemp -d)"
 trap 'rm -rf "${work:?}"' EXIT

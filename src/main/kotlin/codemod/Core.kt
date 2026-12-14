@@ -71,7 +71,7 @@ interface Rule {
 class CodemodException(message: String) : RuntimeException(message)
 
 object Sources {
-  private val skippedDirs = setOf("build", ".git", ".gradle", ".idea", "node_modules", "tools")
+  private val skippedDirs = setOf("build", ".git", ".gradle", ".idea", "node_modules")
 
   /** Kotlin sources under [root], skipping build output and VCS/tooling directories without entering them. */
   fun load(root: Path): List<SourceFile> {
