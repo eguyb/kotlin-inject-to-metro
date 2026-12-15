@@ -6,6 +6,7 @@ import codemod.Edit
 import codemod.Rule
 import codemod.SourceFile
 import org.jetbrains.kotlin.KtNodeTypes
+import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtCallableDeclaration
 import org.jetbrains.kotlin.psi.KtClass
@@ -33,6 +34,7 @@ import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
  * - `X(...)`, optionally followed by `.also { }` or `.apply { }`, where `X` is a class declared once
  *   in the tree, no function or typealias shares its name, and, if it's generic, the call spells
  *   out its type arguments.
+ * - `X { ... }` under the same conditions, where `X` is a `fun interface` (a SAM-converted lambda).
  * - `E.ENTRY` where `E` is an enum class declared once in the tree.
  * - a bare name that is a property with an explicit type in the same class (or an enclosing one),
  *   when the function has no parameter of that name.
@@ -146,11 +148,16 @@ class ProvidesReturnTypeRule : Rule {
       return "Array<String>"
     }
     val klass = classes[name]?.singleOrNull() ?: return null
-    if (name in otherNames || klass.isInterface()) return null
+    if (name in otherNames) return null
+    // `X { ... }` builds a fun interface from a lambda (SAM conversion); other interfaces can't be called.
+    if (klass.isInterface() && !(klass.hasModifier(KtTokens.FUN_KEYWORD) && call.isLambdaOnly())) return null
     val typeArgs = call.typeArgumentList?.text
     if (klass.typeParameters.isNotEmpty() && typeArgs == null) return null
     return name + (typeArgs ?: "")
   }
+
+  private fun KtCallExpression.isLambdaOnly() =
+    lambdaArguments.size == 1 && valueArguments.size == 1
 
   /** `E.ENTRY` for an enum class `E` declared once in the tree. */
   private fun enumEntryType(expr: KtDotQualifiedExpression): String? {

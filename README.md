@@ -22,7 +22,7 @@ The `metro-codemod` command is then at `build/install/metro-codemod/bin/metro-co
 ## Run
 
 ```sh
-metro-codemod <source-root> [--rules id,id] [--dry-run] [--list]
+metro-codemod <source-root> [--rules id,id] [--dry-run] [--list] [--rename-existing-factory <Name>]
 ```
 
 - `<source-root>` is the repository to rewrite. Every `.kt` file under it is read, except in directories named
@@ -30,6 +30,9 @@ metro-codemod <source-root> [--rules id,id] [--dry-run] [--list]
 - `--list` prints the rules.
 - `--dry-run` reports the files each rule would change without writing.
 - Without `--rules`, every rule runs, including `metro-native`.
+- `--rename-existing-factory <Name>`: `assisted-factory` generates a nested `Factory`. When an assisted class already
+  declares one (Circuit's `Presenter.Factory` implementations often do), that class and every reference to it are
+  renamed to `<Name>` first. Without the option, the run stops and lists those classes.
 
 Rules run in the order listed by `--list`. Running a rule twice changes nothing the second time. The two check rules
 run first and stop before anything is written, listing every occurrence at once.
@@ -59,7 +62,7 @@ clean tree, so `git diff` shows exactly what changed.
    - Run every rule except `metro-native`:
 
      ```sh
-     metro-codemod /path/to/repo --rules unsupported-patterns,provides-return-type,unique-provides-names,assisted-factory,component-factory,abstract-provides,inject-function,typealias-qualifier
+     metro-codemod /path/to/repo --rules unsupported-patterns,provides-return-type,inject-non-class,type-qualifier,unique-provides-names,assisted-factory,map-keys,component-factory,abstract-provides,inject-function,typealias-qualifier
      ```
 
      If it stops, it lists every declaration it can't convert (see "Not handled" below). Change those, then rerun.
@@ -78,13 +81,16 @@ To find unsupported patterns before starting, run the codemod over a few past co
 | Rule | kotlin-inject pattern | Rewrite | Why Metro needs it |
 |---|---|---|---|
 | `unsupported-patterns` | `@Inject object X`; `@Inject inner class X` | Check only: stops and lists them | Metro can't inject objects or bind them implicitly, and its compiler (1.6.1) crashes on injected inner classes. Which graphs should provide an object is a whole-graph decision. |
-| `provides-return-type` | `@Provides fun foo() = Foo()` | Adds `: Foo` where the expression alone determines the type: literals, `1.toByte()`-style conversions, primitive array builders, `arrayOf` of strings, and `X(...)` (optionally `.also`/`.apply`) for a class `X` declared once in the tree. Stops and lists the rest | Metro requires explicit types on `@Provides`. IntelliJ's "Specify type explicitly" can fix what's listed. |
+| `provides-return-type` | `@Provides fun foo() = Foo()` | Adds `: Foo` where the expression alone determines the type: literals, `1.toByte()`-style conversions, primitive array builders, `arrayOf` of strings, and `X(...)` (optionally `.also`/`.apply`) for a class `X` declared once in the tree. A lambda passed to a `fun interface` constructor, `Receiver { a, b -> ... }`, gets `: Receiver`. Stops and lists the rest | Metro requires explicit types on `@Provides`. IntelliJ's "Specify type explicitly" can fix what's listed. |
+| `inject-non-class` | `@Inject interface X`; `@Inject object X` never used as a type | Removes the `@Inject` | Metro rejects `@Inject` on interfaces and objects. kotlin-inject ignores it on an interface, and an object nothing names as a type can't be requested. Objects used as a type are left to `unsupported-patterns`. |
+| `type-qualifier` | A qualifier on a type: `@Provides fun parser(): @TestoQr Parser` | Moves it onto the declaration: `@TestoQr @Provides fun parser(): Parser`; `@get:Provides val p: @Q T` becomes `@get:Q @get:Provides val p: T`. Stops on a qualifier nested in a type (`Lazy<@Q T>`) or one whose `@Target` doesn't allow the declaration | Metro reads qualifiers only on declarations, so the binding loses its qualifier and requests for `@TestoQr Parser` fail. |
 | `unique-provides-names` | Several `@Provides` with one name in a class, e.g. kotlin-inject's README idiom `val Foo.bind: IFoo @Provides get() = this` repeated per receiver | Appends the receiver (or type): `bindFoo`, `bindBar`. Stops if the name is used anywhere else, or a declaration is `open`/`override` | Metro requires unique names. With `@Provides` on the getter, Metro 1.6.1 doesn't report the clash: the declarations silently collapse into one and bindings or set entries disappear. |
-| `assisted-factory` | `@Inject class P(@Assisted nav: Navigator)` requested as `(Navigator) -> P` | `@AssistedInject` plus a nested `@AssistedFactory fun interface Factory { operator fun invoke(nav: Navigator): P }`; the function type becomes `P.Factory` | Metro treats a class as assisted only with `@AssistedInject`, and doesn't read function types as factories. Without this, Metro 1.6.1 crashes with an internal compiler error. `invoke` keeps call sites unchanged. |
+| `assisted-factory` | `@Inject class P(@Assisted nav: Navigator)` requested as `(Navigator) -> P` | `@AssistedInject` plus a nested `@AssistedFactory fun interface Factory { operator fun invoke(nav: Navigator): P }`; the function type becomes `P.Factory`, and a provided function value becomes `factory::invoke`. Imports only the function type needed are removed | Metro treats a class as assisted only with `@AssistedInject`, and doesn't read function types as factories. Without this, Metro 1.6.1 crashes with an internal compiler error. `invoke` keeps call sites unchanged. |
+| `map-keys` | `@IntoMap @Provides fun camera(d: D): Pair<Permission, PermissionDelegate> = CAMERA to d` | `@IntoMap @PermissionKey(CAMERA) @Provides fun camera(d: D): PermissionDelegate = d`. `KClass<*>`, `String` and `Int` keys use Metro's `ClassKey`, `StringKey`, `IntKey`; any other key type gets a generated `@MapKey annotation class` (`KClass<out X>` gives `XClassKey`) next to the providers, or in `commonMain` when they span source sets. Stops when the body isn't `key to value` or `Pair(key, value)`, or the key can't be an annotation argument | Metro takes map keys from annotations and doesn't read `Pair` providers. |
 | `component-factory` | `@Component abstract class C(@get:Provides val app: App, @Component val parent: P)`, `@Component interface C`, the KSP-generated `C.create(...)`, and `@KmpComponentCreate expect fun` | Roots get a `@DependencyGraph.Factory`; children become a `@GraphExtension` with a factory exposed on the parent; `create(...)` call sites are kept; `@KmpComponentCreate` functions become ordinary functions calling the factory | Metro graphs can't have constructors. Details below. |
 | `abstract-provides` | Body-less `@get:Provides val activity: Activity` in a component interface | Plain accessor; an `override` with a body in an implementing class or interface gets `@Provides` | Metro requires `@Provides` declarations to have bodies, and doesn't inherit `@Provides` the way kotlin-inject (0.6.2+) does. |
 | `inject-function` | `typealias F = () -> R` plus `@Inject fun F(deps): R`, including assisted composables: `typealias F = @Composable (nav: Navigator) -> Unit` plus `@Inject @Composable fun F(@Assisted nav: Navigator, dep: Dep)` | `@Inject class F(dep) { operator fun invoke(nav): R }`, keeping annotations and defaults | Metro reads `() -> R` as "provider of R". Left alone, this can compile into a provider cycle that only fails at runtime. kotlin-inject 0.6 and earlier didn't need `@Assisted` here (trailing parameters matching the alias were assisted); that form is handled too. |
-| `typealias-qualifier` | `typealias TmdbShowDataSource = ShowDataSource` used as a binding key | `@Qualifier annotation class TmdbShowDataSource` with the same name, and `@TmdbShowDataSource ShowDataSource` where it's injected or provided | Metro expands typealiases, so distinct aliases of one type become duplicate bindings. |
+| `typealias-qualifier` | `typealias TmdbShowDataSource = ShowDataSource` used as a binding key | `@Qualifier annotation class TmdbShowDataSource` with the same name, and `@TmdbShowDataSource ShowDataSource` where it's injected or provided, importing the target type (or its outer class, for `Settings.Factory`) | Metro expands typealiases, so distinct aliases of one type become duplicate bindings. |
 | `metro-native` | `me.tatarka.inject.annotations.*` | `dev.zacsweers.metro.*`; `@Component` becomes `@DependencyGraph` | Lets the kotlin-inject runtime and the interop setting go. |
 
 ### `component-factory` in detail
@@ -94,6 +100,8 @@ To find unsupported patterns before starting, run the codemod over a few past co
   not a binding. Metro requires every factory parameter to be a binding, so it gets a qualifier private to it,
   `@Named("<Component>.<parameter>")`, and can't be injected anywhere by accident. A `val` stays readable as an
   abstract member with the same qualifier.
+- **Line length.** Generated factory functions, shims and members are wrapped at 140 characters, ktlint's default:
+  the body moves to the next line first, then parameters and arguments go one per line, then their annotations.
 - **Parents.** `@Component val parent: P` becomes a graph extension of `P`. `child.parent` stays readable when `P` is
   a root graph. When `P` is itself an extension, Metro can't supply it, so that accessor is dropped.
 - **create().** A root's companion implements its factory (Metro generates that), so `C.create(...)` keeps working,
@@ -103,7 +111,8 @@ To find unsupported patterns before starting, run the codemod over a few past co
 
 ## Not handled (the run stops and names the file)
 
-- `@IntoMap`: kotlin-inject returns a `Pair`, Metro uses map keys.
+- `@IntoMap` providers whose body isn't `key to value` or `Pair(key, value)`, or whose key isn't a constant, a class
+  literal or a name.
 - `@Component val parent: P` where `P` isn't a component but an interface or abstract class with several
   implementations (kotlin-inject's README testing pattern). In Metro that's an `@Includes` factory parameter.
 - kotlin-inject 0.8's `@AssistedFactory` interfaces, when the class also has a nested `Factory`.

@@ -5,18 +5,14 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 import kotlin.test.assertEquals
 
-/** Runs [rule] over in-memory files (relative path -> text) and returns the rewritten files. */
+/** Runs [rule] over in-memory files (relative path -> text) and returns the rewritten and created files. */
 fun runRule(rule: Rule, files: Map<String, String>): Pair<Map<String, String>, List<String>> {
   val root = Files.createTempDirectory("codemod-test")
   files.forEach { (rel, text) -> root.resolve(rel).also { it.parent.createDirectories() }.writeText(text.trimIndent() + "\n") }
   val sources = Sources.load(root)
   val changes = Changes()
   rule.run(sources, changes)
-  val out = sources.associate { src ->
-    val change = changes.files[src.path]
-    val text = if (change == null) src.text else Applier.apply(src.path.fileName.toString(), src.text, change)
-    root.relativize(src.path).toString() to text
-  }
+  val out = Applier.applyAll(sources, changes).associate { root.relativize(it.path).toString() to it.text }
   return out to changes.notes
 }
 

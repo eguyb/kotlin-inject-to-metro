@@ -3,6 +3,7 @@ package codemod
 import codemod.rules.AbstractProvidesRule
 import codemod.rules.ComponentFactoryRule
 import kotlin.test.Test
+import kotlin.test.assertTrue
 
 class ComponentFactoryRuleTest {
   @Test
@@ -90,7 +91,11 @@ class ComponentFactoryRuleTest {
 
             @DependencyGraph.Factory
             fun interface Factory {
-              fun create(@dev.zacsweers.metro.Provides application: Application, @dev.zacsweers.metro.Provides analytics: Analytics, @dev.zacsweers.metro.Provides @dev.zacsweers.metro.Named("AppComponent.loginAction") loginAction: (Info) -> Login): AppComponent
+              fun create(
+                  @dev.zacsweers.metro.Provides application: Application,
+                  @dev.zacsweers.metro.Provides analytics: Analytics,
+                  @dev.zacsweers.metro.Provides @dev.zacsweers.metro.Named("AppComponent.loginAction") loginAction: (Info) -> Login,
+              ): AppComponent
             }
 
             @Provides
@@ -133,7 +138,8 @@ class ComponentFactoryRuleTest {
 
 
             companion object {
-              fun create(activity: Activity, applicationComponent: AppComponent): ActivityComponent = applicationComponent.activityComponentFactory.create(activity)
+              fun create(activity: Activity, applicationComponent: AppComponent): ActivityComponent =
+                  applicationComponent.activityComponentFactory.create(activity)
             }
           }
         """,
@@ -186,5 +192,72 @@ class ComponentFactoryRuleTest {
         """,
       ),
     )
+  }
+
+  @Test
+  fun `long generated lines are wrapped`() {
+    val (files, _) = runRule(
+      ComponentFactoryRule(),
+      mapOf(
+        "src/app/AppComponent.kt" to """
+          package app
+
+          import me.tatarka.inject.annotations.Component
+
+          @Component
+          abstract class AppComponent {
+            companion object
+          }
+        """,
+        "src/app/ActivityComponent.kt" to """
+          package app
+
+          import me.tatarka.inject.annotations.Component
+
+          @Component
+          abstract class ActivityComponent(
+            @Component val applicationComponent: AppComponent,
+            private val googleSignInDelegateProvider: ManualProvider<GoogleSignInDelegate>,
+            private val oktaSignInDelegateProvider: ManualProvider<OktaSignInDelegate>,
+            private val entraSignInDelegateProvider: ManualProvider<EntraSignInDelegate>,
+          ) {
+            companion object
+          }
+        """,
+      ),
+    )
+    val activity = files.getValue("src/app/ActivityComponent.kt")
+    val factory = """
+      |    fun create(
+      |        @dev.zacsweers.metro.Provides
+      |        @dev.zacsweers.metro.Named("ActivityComponent.googleSignInDelegateProvider")
+      |        googleSignInDelegateProvider: ManualProvider<GoogleSignInDelegate>,
+      |        @dev.zacsweers.metro.Provides
+      |        @dev.zacsweers.metro.Named("ActivityComponent.oktaSignInDelegateProvider")
+      |        oktaSignInDelegateProvider: ManualProvider<OktaSignInDelegate>,
+      |        @dev.zacsweers.metro.Provides
+      |        @dev.zacsweers.metro.Named("ActivityComponent.entraSignInDelegateProvider")
+      |        entraSignInDelegateProvider: ManualProvider<EntraSignInDelegate>,
+      |    ): ActivityComponent
+    """.trimMargin()
+    val shim = """
+      |    fun create(
+      |        applicationComponent: AppComponent,
+      |        googleSignInDelegateProvider: ManualProvider<GoogleSignInDelegate>,
+      |        oktaSignInDelegateProvider: ManualProvider<OktaSignInDelegate>,
+      |        entraSignInDelegateProvider: ManualProvider<EntraSignInDelegate>,
+      |    ): ActivityComponent = applicationComponent.activityComponentFactory.create(
+      |        googleSignInDelegateProvider,
+      |        oktaSignInDelegateProvider,
+      |        entraSignInDelegateProvider,
+      |    )
+    """.trimMargin()
+    val member = """
+      |  @dev.zacsweers.metro.Named("ActivityComponent.googleSignInDelegateProvider")
+      |  protected abstract val googleSignInDelegateProvider: ManualProvider<GoogleSignInDelegate>
+    """.trimMargin()
+    assertTrue(member in activity, activity)
+    assertTrue(factory in activity, activity)
+    assertTrue(shim in activity, activity)
   }
 }

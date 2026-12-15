@@ -59,6 +59,9 @@ class Changes {
   val files = sortedMapOf<Path, FileChange>()
   val notes = mutableListOf<String>()
 
+  /** Files to create, by path. A path that already exists with other content stops the run. */
+  val newFiles = sortedMapOf<Path, String>()
+
   fun on(path: Path): FileChange = files.getOrPut(path) { FileChange() }
 }
 
@@ -94,6 +97,22 @@ object Sources {
 
 /** Applies a [FileChange] to [text] and returns the new text. Deterministic: same input, same output. */
 object Applier {
+  /** [sources] after [changes]: edited files replaced, new files added, in path order. */
+  fun applyAll(sources: List<SourceFile>, changes: Changes): List<SourceFile> {
+    val byPath = sources.associateBy { it.path }.toMutableMap()
+    for ((path, change) in changes.files) {
+      if (change.isEmpty()) continue
+      val src = byPath[path] ?: throw CodemodException("Edits for a file that isn't loaded: $path")
+      byPath[path] = SourceFile(path, Applier.apply(path.name, src.text, change))
+    }
+    for ((path, text) in changes.newFiles) {
+      val existing = byPath[path]
+      if (existing != null && existing.text != text) throw CodemodException("$path already exists with other content")
+      byPath[path] = SourceFile(path, text)
+    }
+    return byPath.values.sortedBy { it.path.invariantSeparatorsPathString }
+  }
+
   fun apply(fileName: String, text: String, change: FileChange): String {
     var result = applyEdits(text, change.edits)
     if (change.addImports.isNotEmpty()) result = addImports(fileName, result, change.addImports)
@@ -150,6 +169,12 @@ object Applier {
       var end = directive.textRange.endOffset
       if (end < text.length && text[end] == '\n') end++
       edits += Edit(start, end, "")
+    }
+    // With every import gone, also drop the blank line that separated the import list from the body.
+    if (edits.isNotEmpty() && edits.size == file.importDirectives.size) {
+      val last = edits.removeAt(edits.lastIndex)
+      val end = if (last.end < text.length && text[last.end] == '\n') last.end + 1 else last.end
+      edits += Edit(last.start, end, "")
     }
     return applyEdits(text, edits)
   }

@@ -173,14 +173,14 @@ class ComponentFactoryRule : Rule {
       if (extra.isNotEmpty()) throw CodemodException("$id: ${c.name}.${p.name} has annotations ${extra.map { it.text }}; not supported")
       val visibility = visibilityOf(p)
       val qualifier = if (p.isBinding()) "" else "${qualifierFor(c, p)} "
-      members += "$indent$qualifier${visibility}abstract val ${p.id}: ${p.typeReference!!.text}"
+      members += annotationsOwnLines(indent, "$qualifier${visibility}abstract val ${p.id}: ${p.typeReference!!.text}")
     }
 
     val companion = klass.companionObjects.singleOrNull()
     // Metro makes a root's companion implement its factory, so defaults the old create() had must be
     // on the factory function itself for those call sites.
     val factoryDefaults = companion != null && !isExtension
-    val factoryParams = c.inputs.joinToString(", ") { p ->
+    val factoryParams = c.inputs.map { p ->
       val qualifier = if (p.isBinding()) "" else " ${qualifierFor(c, p)}"
       val default = if (factoryDefaults) p.defaultValue?.let { " = ${it.text}" } ?: "" else ""
       "@dev.zacsweers.metro.Provides$qualifier ${p.id}: ${p.typeReference!!.text}$default"
@@ -193,13 +193,13 @@ class ComponentFactoryRule : Rule {
     members += listOf(
       "$indent$factoryAnnotation",
       "${indent}fun interface Factory {",
-      "$indent  fun create($factoryParams): ${c.name}",
+      function("$indent  ", "create", factoryParams, c.name, null),
       "$indent}",
     ).joinToString("\n")
 
     // create(...) with the original signature, where Metro doesn't generate one. Defaults are kept:
     // kotlin-inject's create() had them, so call sites may omit those arguments.
-    val shimParams = c.params.joinToString(", ") { p ->
+    val shimParams = c.params.map { p ->
       "${p.id}: ${p.typeReference!!.text}" + (p.defaultValue?.let { " = ${it.text}" } ?: "")
     }
     val shimBody = creatorCall(c, parent, c.parentParams.singleOrNull()?.id, c.inputs.map { it.id })
@@ -208,7 +208,7 @@ class ComponentFactoryRule : Rule {
     val defaultsMidList = c.params.dropLastWhile { it.defaultValue != null }.any { it.defaultValue != null }
     val skipShim = if (!defaultsMidList) null else {
       val kept = c.params.filter { it.defaultValue == null }
-      val params = kept.joinToString(", ") { "${it.id}: ${it.typeReference!!.text}" }
+      val params = kept.map { "${it.id}: ${it.typeReference!!.text}" }
       val args = c.inputs.map { p -> p.defaultValue?.let { "(${it.text})" } ?: p.id }
       val parentArg = c.parentParams.singleOrNull()?.let { p -> p.defaultValue?.let { "(${it.text})" } ?: p.id }
       params to creatorCall(c, parent, parentArg, args)
@@ -218,8 +218,8 @@ class ComponentFactoryRule : Rule {
       // Metro makes the companion implement Factory, which supplies create(...).
     } else if (companion != null) {
       val companionIndent = indentOf(text, companion.textRange.startOffset)
-      val shim = "$companionIndent  fun create($shimParams): ${c.name} = $shimBody" +
-        (skipShim?.let { (ps, body) -> "\n\n$companionIndent  fun create($ps): ${c.name} = $body" } ?: "")
+      val shim = function("$companionIndent  ", "create", shimParams, c.name, shimBody) +
+        (skipShim?.let { (ps, body) -> "\n\n" + function("$companionIndent  ", "create", ps, c.name, body) } ?: "")
       val body = companion.body
       if (body?.rBrace != null) {
         val at = body.rBrace!!.textRange.startOffset
@@ -238,8 +238,8 @@ class ComponentFactoryRule : Rule {
       // Top level, after the outermost class: inside a class it would be a member extension.
       val topLevel = generateSequence(klass as KtClassOrObject) { it.containingClassOrObject }.last()
       pendingFor(topLevel, text, change).after +=
-        "\n\n${optIns}fun KClass<${c.ref}>.create($shimParams): ${c.ref} = $shimBody" +
-        (skipShim?.let { (ps, body) -> "\n\n${optIns}fun KClass<${c.ref}>.create($ps): ${c.ref} = $body" } ?: "")
+        "\n\n$optIns" + function("", "KClass<${c.ref}>.create", shimParams, c.ref, shimBody) +
+        (skipShim?.let { (ps, body) -> "\n\n$optIns" + function("", "KClass<${c.ref}>.create", ps, c.ref, body) } ?: "")
       change.addImports += "kotlin.reflect.KClass"
       if (parent == null) change.addImports += "dev.zacsweers.metro.createGraphFactory"
     }
@@ -263,13 +263,67 @@ class ComponentFactoryRule : Rule {
   }
 
   /** The expression creating [c] from its factory, given argument expressions for its parameters. */
-  private fun creatorCall(c: Component, parent: Component?, parentArg: String?, inputArgs: List<String>): String {
-    val args = inputArgs.joinToString(", ")
-    return if (parent != null) {
-      "$parentArg.${factoryAccessorName(c.name)}.create($args)"
+  private fun creatorCall(c: Component, parent: Component?, parentArg: String?, inputArgs: List<String>): Call =
+    if (parent != null) {
+      Call("$parentArg.${factoryAccessorName(c.name)}.create", inputArgs)
     } else {
-      "createGraphFactory<${c.ref}.Factory>().create($args)"
+      Call("createGraphFactory<${c.ref}.Factory>().create", inputArgs)
     }
+
+  private class Call(val callee: String, val args: List<String>) {
+    override fun toString() = "$callee(${args.joinToString(", ")})"
+  }
+
+  /**
+   * `fun name(params): returnType[ = body]` at [indent]. Where that passes [MAX_LINE], which ktlint
+   * reports but doesn't wrap, the body moves to its own line; if the signature alone is still too
+   * long, parameters and then the body's arguments go one per line.
+   */
+  private fun function(indent: String, name: String, params: List<String>, returnType: String, body: Call?): String {
+    val signature = "${indent}fun $name(${params.joinToString(", ")}): $returnType"
+    val oneLine = signature + (body?.let { " = $it" } ?: "")
+    if (oneLine.length <= MAX_LINE) return oneLine
+    if (signature.length <= MAX_LINE && body != null) return "$signature =\n$indent    $body"
+    if (params.isEmpty()) return oneLine
+    val head = "${indent}fun $name(\n" + params.joinToString("") { annotationsOwnLines("$indent    ", "$it,") + "\n" } + "$indent): $returnType"
+    if (body == null) return head
+    if ("$indent): $returnType = $body".length <= MAX_LINE || body.args.isEmpty()) return "$head = $body"
+    return "$head = ${body.callee}(\n" + body.args.joinToString("") { "$indent    $it,\n" } + "$indent)"
+  }
+
+  /**
+   * [line] at [indent], with its leading annotations each on a line of their own when the single line
+   * would pass [MAX_LINE].
+   */
+  private fun annotationsOwnLines(indent: String, line: String): String {
+    if (indent.length + line.length <= MAX_LINE) return indent + line
+    val annotations = mutableListOf<String>()
+    var rest = line
+    while (rest.startsWith("@")) {
+      var i = 1
+      while (i < rest.length && (rest[i].isLetterOrDigit() || rest[i] == '_' || rest[i] == '.' || rest[i] == ':')) i++
+      if (i < rest.length && rest[i] == '(') {
+        var depth = 0
+        var inString = false
+        while (i < rest.length) {
+          val ch = rest[i]
+          if (ch == '"' && rest[i - 1] != '\\') inString = !inString
+          if (!inString && ch == '(') depth++
+          if (!inString && ch == ')' && --depth == 0) break
+          i++
+        }
+        i++
+      }
+      if (i >= rest.length || rest[i] != ' ') break
+      annotations += rest.substring(0, i)
+      rest = rest.substring(i + 1)
+    }
+    return (annotations + rest).joinToString("\n") { indent + it }
+  }
+
+  private companion object {
+    /** ktlint's default `max_line_length`. */
+    const val MAX_LINE = 140
   }
 
   /**

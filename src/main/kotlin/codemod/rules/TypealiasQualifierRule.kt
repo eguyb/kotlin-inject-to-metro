@@ -40,6 +40,7 @@ class TypealiasQualifierRule : Rule {
 
   private class Alias(val source: SourceFile, val decl: KtTypeAlias, val target: String, val targetFqn: String?) {
     val name: String = decl.name!!
+    val fqName: String = source.ktFile.packageFqName.asString().let { if (it.isEmpty()) name else "$it.$name" }
   }
 
   override fun run(sources: List<SourceFile>, changes: Changes) {
@@ -75,6 +76,8 @@ class TypealiasQualifierRule : Rule {
       change.edits += Edit(head, head, "@Qualifier\n" + indentOf(a.source.text, head))
       change.edits += Edit(keyword, d.textRange.endOffset, "annotation class ${a.name}")
       change.addImports += "me.tatarka.inject.annotations.Qualifier"
+      // The annotation class no longer names the target; other code in the file may still.
+      a.targetFqn?.let { change.dropImportsIfUnused += it }
     }
 
     for (src in sources) {
@@ -87,6 +90,8 @@ class TypealiasQualifierRule : Rule {
         val typeElement = ref.typeElement!!
         change.edits += Edit(typeElement.textRange.startOffset, typeElement.textRange.endOffset, alias.target)
         if (alias.targetFqn != null && alias.targetFqn.substringBeforeLast('.') != pkg) change.addImports += alias.targetFqn
+        // The alias import is still needed where `@Alias` is added below; elsewhere nothing uses it now.
+        change.dropImportsIfUnused += alias.fqName
 
         val owner = diOwner(ref) ?: continue
         if (!annotated.add(owner)) continue
@@ -131,17 +136,6 @@ class TypealiasQualifierRule : Rule {
     return callable.takeIf { it.hasAnnotation("Provides") || abstractMember }
   }
 
-  /** Where an annotation can go: the modifier list, else the keyword/name. Never before KDoc. */
-  private fun declarationHead(d: KtCallableDeclaration): Int {
-    d.modifierList?.takeIf { it.text.isNotBlank() }?.let { return it.textRange.startOffset }
-    return when (d) {
-      is KtNamedFunction -> d.funKeyword!!.textRange.startOffset
-      is KtProperty -> d.valOrVarKeyword.textRange.startOffset
-      is KtParameter -> (d.valOrVarKeyword ?: d.nameIdentifier!!).textRange.startOffset
-      else -> d.textRange.startOffset
-    }
-  }
-
   private fun isInside(ref: KtTypeReference, outer: KtTypeReference) =
     outer.textRange.contains(ref.textRange)
 
@@ -154,9 +148,18 @@ class TypealiasQualifierRule : Rule {
   private fun simpleTypeName(ref: KtTypeReference): String? =
     (ref.typeElement as? KtUserType)?.takeIf { it.typeArguments.isEmpty() }?.referencedName
 
+  /**
+   * What to import for [target] where the alias is replaced: the target itself, or its outermost
+   * class for a nested `Outer.Inner`. Null when nothing needs importing or it can't be told.
+   */
   private fun resolveFqn(src: SourceFile, target: String, topLevel: Map<String, List<String>>): String? {
     if (target.contains('<') || target.contains('(')) return null
-    if (target.contains('.')) return null // already qualified in source; used as written
+    if (target.contains('.')) {
+      val first = target.substringBefore('.')
+      // A package-qualified target (`com.x.Y`) is used as written.
+      if (first.first().isLowerCase()) return null
+      return resolveFqn(src, first, topLevel)
+    }
     src.ktFile.importDirectives.firstOrNull { it.importedFqName?.shortName()?.asString() == target && it.aliasName == null }
       ?.let { return it.importedFqName!!.asString() }
     val pkg = src.ktFile.packageFqName.asString()

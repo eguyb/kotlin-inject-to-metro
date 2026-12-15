@@ -60,7 +60,8 @@ class CorpusFindingsTest {
             }
           }
 
-          fun KClass<ExternalChildComponent>.create(parent: ExternalParentComponent = ExternalParentComponent::class.create()): ExternalChildComponent = parent.externalChildComponentFactory.create()
+          fun KClass<ExternalChildComponent>.create(parent: ExternalParentComponent = ExternalParentComponent::class.create()): ExternalChildComponent =
+              parent.externalChildComponentFactory.create()
         """,
       ),
     )
@@ -267,7 +268,11 @@ class CorpusFindingsTest {
 
             @DependencyGraph.Factory
             fun interface Factory {
-              fun create(@dev.zacsweers.metro.Provides @dev.zacsweers.metro.Named("Args.val") `val`: Any, @dev.zacsweers.metro.Provides @dev.zacsweers.metro.Named("Args.plain") plain: String, @dev.zacsweers.metro.Provides bound: String): Args
+              fun create(
+                  @dev.zacsweers.metro.Provides @dev.zacsweers.metro.Named("Args.val") `val`: Any,
+                  @dev.zacsweers.metro.Provides @dev.zacsweers.metro.Named("Args.plain") plain: String,
+                  @dev.zacsweers.metro.Provides bound: String,
+              ): Args
             }
           }
 
@@ -398,7 +403,7 @@ class CorpusFindingsTest {
   }
 
   @Test
-  fun `inject objects and inject inner classes stop the run`() {
+  fun `inject objects used as a type and inject inner classes stop the run`() {
     val e = assertFailsWith<CodemodException> {
       runRule(
         UnsupportedPatternsRule(),
@@ -413,6 +418,8 @@ class CorpusFindingsTest {
             class Outer {
               @Inject inner class In
             }
+
+            @Inject class NeedsSingle(val single: Single)
           """,
         ),
       )
